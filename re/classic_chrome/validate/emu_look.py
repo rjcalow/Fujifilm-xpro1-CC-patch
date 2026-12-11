@@ -34,6 +34,14 @@ plan = K.db_bytes(stock, v2)
 if PEAKING:
     from classic_chrome.features import peaking
     plan.update(peaking.BYTES)
+_a = sys.argv[5:]
+if '--mono' in _a:                                               # a mono look (mono_filter.py): its preset + selector
+    from classic_chrome.config.film_sims import SIMS
+    from classic_chrome.features import mono_filter as MF
+    mono = SIMS[_a[_a.index('--mono') + 1]].mono
+    enc = MF.encode([MF.ONE, 0, 0, 0, MF.ONE, 0, 0, 0, MF.ONE] if mono.get('wheel') else MF.matrix(mono['weights']))
+    plan.update({MF.ID_3X3 + k: (v2[MF.ID_3X3 + k], enc[k]) for k in range(18) if v2[MF.ID_3X3 + k] != enc[k]})
+    plan[MF.SEL_ID] = (v2[MF.SEL_ID], MF.PRESET)
 want = bytearray(v2)
 for i, (o, n) in plan.items(): want[i] = n
 ok = True
@@ -44,6 +52,13 @@ STOP = 0x1f00000
 REGS = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5]
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_ARM); mu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_R5)
+# unicorn keeps translated code across host writes: swapping blob2 / a module (stock ↔ patched) must flush it,
+# or a check that runs 'stock' code after patched code silently runs the patched translation (2026-12-01)
+_mem_write = mu.mem_write
+def _flush_write(a, d):
+    _mem_write(a, d)
+    if len(d) >= 0x1000: mu.ctl_remove_cache(a, a + len(d))
+mu.mem_write = _flush_write
 mu.mem_map(0, 0x2000000); mu.mem_map(0x40000000, 0x4000000); mu.mem_map(0xf0000000, 0x10000000)
 mu.mem_write(0, loader)
 mu.mem_write(0x40000, img[0x8025c:0x8025c + 0xd7a0]); mu.mem_write(0xd0000, img[0xa025c:0xa025c + 0xd760])
@@ -119,7 +134,10 @@ ch = sorted({(i & ~3) + F.B2_BASE for i in range(len(b2)) if got[i] != b2[i]})
 check('HOOK_B2 without curve 38: the 14 matrix patches only, registers kept',
       r[0] == 'ok' and r[1] == regs and r[2] and ch == sorted(a for a, o, n, fl in ent if not fl)
       and all(W32(got, a - F.B2_BASE) == n for a, o, n, fl in ent if not fl), str(r[:1] + r[3:]))
-mu.mem_write(F.B2_BASE, b2); mu.mem_write(0x774000, fb1)        # flashed blob1: curve table holds #38
+# flashed blob1's curve table (holds #38) into the stage-B-patched blob1: copying all of fb1 would also undo stage B's
+# call to HOOK_B2 (this check passed before only through unicorn's stale translation of that call, 2026-12-01)
+_cnt = W32(fb1, 0x80b6f8 - 0x774000)
+mu.mem_write(F.B2_BASE, b2); mu.mem_write(0x80b6f8, fb1[0x80b6f8 - 0x774000:0x80b700 - 0x774000 + 0x48 * _cnt])
 ids = [W32(fb1, 0x80b700 - 0x774000 + 0x48 * i) for i in range(W32(fb1, 0x80b6f8 - 0x774000))]
 check('flashed blob1 curve table has curve 38', 38 in ids)
 r = call(F.SITE_B2, regs, stop=F.START_B2, lr=0xdead0000)

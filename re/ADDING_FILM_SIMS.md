@@ -16,13 +16,13 @@ column of the checklist below.
 
 | What | Classic Chrome | Still free | Notes |
 |---|---|---|---|
-| MODE_FSIM (film-sim number) | 6 | **2, 4** | Accepted 0–12 everywhere; 13+ needs three range checks widened (FINDINGS §2) |
+| MODE_FSIM (film-sim number) | 6 | **2** (4: mono looks only) | Accepted 0–12 everywhere; 13+ needs three range checks widened (FINDINGS §2). 4 is monochrome everywhere and RAW CONVERSION's MONOCHROME sent it; a mono look takes it and moves that to 7 (FINDINGS §17) |
 | Colour mode | 1 | **8, 9** | fsim → colour mode table blob2 0xf396b0 (u32, index fsim − 1): set the new fsim's entry |
 | Stored setting value (4 bits) | 13 | **8, 9, 10, 14, 15** | c0 column of the conversion table |
 | Menu row | 10 | 11, … | Row 10 used the empty placeholder; row 11+ needs the conversion tables copied with more rows |
 | Text IDs (name, icon) | 819, 1215 | find more unused IDs | No new ID possible (draw code caps at 0x69f); repoint unused ones (check no code/table uses them, own descriptor in all 35 languages) |
 | Icon glyph | U+F2B9 (already in the font) | any glyph present in the X-Pro1 font | Font index: u32 at 0x38050 + 4·(c − 0xE000), value >> 8 = offset; a gap of 0 = no glyph |
-| 3x3 matrix presets | 17 (sRGB), 18 (alt) | **19–30** | IDs 0xdc23 + 0x12·(n − 17), 9 u16, 0x400 = 1.0 |
+| 3x3 matrix presets | 17 (sRGB), 18 (alt) | **20–30** (19: MONO+Or's filter) | IDs 0xdc23 + 0x12·(n − 17), 9 u16, 0x400 = 1.0 |
 | 2x2 matrix preset | 12 | **13–30** | IDs 0xe401 + 8·(n − 12), storage order m00 m11 m01 m10. Note: cclook uses bytes 0xe409/0xe40b (preset 13's first two IDs) as selectors, so start at **14** |
 | Tone curve | 38 (in v2's slot #40) | unreferenced slots #1–3, #24, #25, #28, #41 | blob1 table 0x80b700, 0x48 bytes per entry; a missing curve number falls back to curve 0 |
 | Tone family | 5 (from SEPIA) | **6 from MONO is not free** (mono uses it); otherwise none | See §4 |
@@ -79,3 +79,10 @@ Test live first: `tools/fsimslot.py` (+ `uitextmark.py` for text) on the flash-b
 2. `classic_chrome/verify.py` ALL OK on the new card (emulator checks in `classic_chrome/validate/`; extend them for the new entry).
 3. Copy, `sync`, unmount, remount and re-check the sums, unmount (never power off the reader).
 4. One question per camera test; results from EXIF or USB reads, never LEDs.
+
+## 6. A monochrome film simulation with its own filter (MONO+Or FILTER, FINDINGS §17)
+
+A filter is one 3x3 matrix: `features/mono_filter.py` gives MODE_FSIM 4 filter code 4 (`FUN_00f38818`), loads its
+matrix from preset 19 (`FUN_00f32fcc`), and moves RAW CONVERSION's MONOCHROME to MODE_FSIM 7. A different B&W look is a
+`FilmSim(..., mono=dict(weights=(R, G, B)))` with weights summing to 1. Only one per card (one filter code, MODE_FSIM 4);
+a second needs another MODE_FSIM (2) and filter code 5 in both stubs, plus another preset and selector byte.

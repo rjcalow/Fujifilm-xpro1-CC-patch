@@ -9,6 +9,7 @@ free filler for its own data and stubs (`allocate`, `write`), and hands the engi
                   run (the modules are streamed in after boot, so earlier writes would be lost)
   blob2_words()   (addr, old, new, flag) blob2 code / tables: applied when blob2 is in RAM, before it starts;
                   flag 1 = only if blob1's tone-curve table holds curve 38 (the flashed v2 has it)
+  module_init_calls()  {module: [address, ...]}: routines HOOK_INIT calls (after the module's words, before its init)
   texts()         {text ID: string}: repointed in all 35 language blocks by the language hook (cchook.py)
   tuning(fw)      (look only) tuning-area entries for the tuning hooks (cchook.py)
 
@@ -22,7 +23,11 @@ import struct
 from classic_chrome.engine.firmware import MODULES
 
 END = 0x7ffffffe
-FILLER_END = 0xc000
+# end of the loader filler the card may use. 0x9000-0xc000 was the original hook area; 0xc000-0xd000 (2026-12-01) is
+# 0xff in the stock loader, untouched in both RAM dumps (work/dram/menu.bin, usb_baseline.bin, 0x7280-0x10000 stay
+# 0xff), and tools/fsimlog.py kept its ring at 0xc300-0xcf90 through live shooting and RAW conversions. Cards that
+# fit below 0xc000 are byte-identical. (Live USB tools use 0xb800-0xd010: don't run them on a card-booted camera.)
+FILLER_END = 0xd000
 SITE_INIT, BLX_R3 = 0x9717b8, 0xe12fff33         # blob1 module-init loop `blx r3`
 SITE_B2, START_B2 = 0x972520, 0x854e48           # blob1 `bl` that starts blob2
 CURVE_CNT, CURVE_TAB, CURVE_NEW = 0x80b6f8, 0x80b700, 38
@@ -38,6 +43,7 @@ class Part:
     def markers(self): return []
     def module_words(self): return {}
     def blob2_words(self): return []
+    def module_init_calls(self): return {}
     def texts(self): return {}
     def tuning_bytes(self, fw): return {}           # {parameter ID: (old byte, new byte)}, old = the flashed value
     def tuning_params(self, fw): return []          # ready u16 entries (id, old hex, new hex)
@@ -101,6 +107,7 @@ class Card:
         at = pos[0]
         assert at <= FILLER_END, f'filler full ({at:#x})'
         assert all(x == 0xff for x in L[first:at]), 'filler not free'
+        assert all(x == 0xff for x in L[0xc000:FILLER_END]), 'loader filler above 0xc000 not free'
 
         for p in everyone: p.write(L, asm, bl)
         for m, ws in mods.items():
@@ -109,6 +116,14 @@ class Card:
 
         # HOOK_INIT: replaces `blx r3` in the module-init loop; r3 = the init about to run. Matching module →
         # apply its table (old word checked), clean D-cache lines, invalidate the I-cache; then run the init.
+        # Parts' module_init_calls run after the table (only cards that have some get this code).
+        calls = {m: [] for m in MODULES}
+        for p in self.parts:
+            for m, cs in p.module_init_calls().items(): calls[m] += cs
+        call_code = ''.join(f'''
+    {imm('r12', MODULES[m][3])}
+    cmp r3, r12
+    bleq {c:#x}''' for m, cs in calls.items() for c in cs)
         sel = []
         mlist = list(mods)
         for i, m in enumerate(mlist):
@@ -132,7 +147,7 @@ m_loop:
     streq r2, [r0]
     mcreq p15, 0, r0, c7, c10, 1
     b m_loop
-m_done:
+m_done:{call_code}
     dsb
     mov r0, #0
     mcr p15, 0, r0, c7, c5, 0

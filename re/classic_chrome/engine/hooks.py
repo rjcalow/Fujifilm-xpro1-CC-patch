@@ -74,7 +74,10 @@ def install(L, img, asm, bl, lang=None, db_params=None):
     imm = lambda r, v: f'movw {r}, #{v & 0xffff}\n    movt {r}, #{v >> 16}'
     db = b''.join(struct.pack('<IHH', DB_RAM + pid, *struct.unpack('<HH', bytes.fromhex(old + new)))
                   for pid, old, new in (PARAMS3 if db_params is None else db_params)) + bytes(8)
-    lt, tmpl = (lang_table(img), tail_template()) if lang is None else lang
+    lt, tmpl = (lang_table(img), tail_template()) if lang is None else lang[:2]
+    # descriptor guard: the second word is 0x00640064 for every repointed placeholder; a renamed text in use (texts.py
+    # IN_USE_OK) has a language-dependent low half, so such cards compare only the high half (0x0064)
+    loose = lang is not None and len(lang) > 2 and lang[2]
     lang = b''.join(struct.pack('<3I', *e) for e in lt) + bytes(12)
     assert len(tmpl) == TAIL_LEN
     HOOK_DB = [AREA, AREA + 0x80]; HOOK_LANG = AREA + 0x100; DATA = AREA + 0x1c0
@@ -118,7 +121,7 @@ tl_copy:
     bne tl_copy
     {imm('r6', RAM + TAIL + 8)}
     {imm('r5', LANG_TAB)}
-    {imm('r8', 0x00640064)}
+    {imm('r8', 0x0064 if loose else 0x00640064)}
 ln_loop:
     ldr r1, [r5], #4
     cmp r1, #0
@@ -129,6 +132,7 @@ ln_loop:
     cmp r7, r2
     bne ln_loop
     ldr r7, [r1, #4]
+    {'lsr r7, r7, #16' if loose else ''}
     cmp r7, r8
     bne ln_loop
     str r3, [r1]

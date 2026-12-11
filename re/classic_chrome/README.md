@@ -14,10 +14,11 @@ looks) decides the card; every firmware number is assigned automatically and eve
 RAW CONVERSION) is generated from it (FINDINGS.md §11b). `--four-looks` = that line-up + `--peaking`. To add a film
 simulation, add a `FilmSim` record to `config/film_sims.py` (a look borrowing stock selections, or a recipe).
 
-Default output (Classic Chrome only; the camera-confirmed build was `6693177b…`, now `72d00748…` with the
-WHITE BALANCE name fix, FINDINGS.md §11): CLASSIC CHROME as an 11th FILM SIMULATION entry
+Default output (Classic Chrome only; the camera-confirmed build was `6693177b…`, then `72d00748…` with the
+WHITE BALANCE name fix, FINDINGS.md §11, now `da594a00…` with EXIF FilmMode; `--no-exif` still gives `72d00748…`): CLASSIC CHROME as an 11th FILM SIMULATION entry
 with the X-E2 icon and name, its own look data (PRO Neg. Hi back to stock), shown on the shooting-menu line and in
-the playback RAW CONVERSION menu, green menu accent. Options: `--look borrow`, `--no-rawconv`, `--no-green`,
+the playback RAW CONVERSION menu, green menu accent, EXIF FilmMode Classic Chrome (0x600). Options: `--look borrow`,
+`--no-rawconv`, `--no-green`, `--no-exif`,
 `--flash FILE`, `--stub FILE` (see `convert.py`). The card expects the camera's flash to hold the v2 build
 `re/build/ptpdebug_385` and checks its tuning values before every write.
 
@@ -38,6 +39,7 @@ in, hold **Fn + press the command dial** while switching on.
 | | `config/cc_values.py` | Classic Chrome v3 tuning values (2x2 chroma matrix) |
 | **features** (menu/UI hooks, look) | `features/menus.py` | shooting menu: FILM SIMULATION entry, icon, row limit, shooting-menu line |
 | | `features/rawconv.py` | playback RAW CONVERSION menu: row, name, icon, film code, module 0x44 mapping |
+| | `features/exif.py` | EXIF FilmMode per look (Classic Chrome 0x600, `FilmSim.exif`) and RAW CONVERSION opening on the picture's entry (module 0x44 FilmMode parsers); `--no-exif` leaves both stock |
 | | `features/texts.py` | menu texts in all 35 languages (unused text IDs repointed) |
 | | `features/looks.py`, `cc_look.py` | how the new film simulations render: own Classic Chrome data (+ extra colour modes such as Superia's), or PRO Neg. Hi's slot |
 | | `features/recipes.py` | recipe entries: base film simulation + WB shift, Color, Highlight, Shadow, Sharpness for the picture |

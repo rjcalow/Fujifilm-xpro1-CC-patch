@@ -5,6 +5,7 @@
 #     (row 10, two menu-list pointers, two call sites); new list = stock + row 10.
 #   2 real conversion engine blob1 0x78a9ec after stage B: stored 13 → MODE_FSIM 6, menu row 10 → 13, 6 → row 10,
 #     and the ten stock rows unchanged.
+#   (--recipes KEYS: also the shooting menu's RECIPES title, text 990)
 #   3 language hook: real blob1 0x86334c(k), 35 languages → text 819 = CLASSIC CHROME, 1215 = U+F2B9 (followed like
 #     the firmware: table entry → descriptor → string), only those two descriptor words + the tail change,
 #     PRO Neg. Hi text unchanged, no foreign match; failed read → nothing written.
@@ -13,6 +14,9 @@
 #     → straight through, nothing changed.
 #   5 blob2 hook: the patched `bl` at 0x972520 with blob2 in RAM → 0xf396b0[5] 1 → 7 only, then 0x854e48 with
 #     registers kept; real blob2 FUN_00f38780(fsim 6) → colour mode 7.
+#   (EXIF, features/exif.py, unless --no-exif: the FilmMode table after the blob2 hook = stock + each look's code;
+#     with RAW CONVERSION the two real module 0x44 FilmMode parsers map those codes to the looks' film codes and
+#     keep every stock answer, including the Saturation fallback for unknown codes)
 import os, struct, sys, zlib
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn.arm_const import *
@@ -29,6 +33,12 @@ from classic_chrome.config.film_sims import SIMS
 from classic_chrome.config.film_sims import lineup
 SIMS_ON = lineup((sys.argv[5] if len(sys.argv) > 5 and not sys.argv[5].startswith('--') else 'classic_chrome').split(','))
 MULTI = len(SIMS_ON) > 1
+_a = sys.argv[5:]
+from classic_chrome.features import recipes_menu as RM
+CC_MENU = '--cc-menu' in _a
+SLOT_TEXTS = {RM.TITLE: RM.TITLE_TEXT} if '--recipes' in _a and not CC_MENU else {}
+from classic_chrome.features import exif as EX
+EXIF_ON = [s for s in SIMS_ON if s.exif is not None] if '--no-exif' not in _a else []
 img = bytes(x ^ 0xff for x in open(dat, 'rb').read())
 F = card_map.for_image(img)
 from classic_chrome.features import menus as M
@@ -46,6 +56,13 @@ STOP = 0x1f00000
 REGS = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5]
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_ARM); mu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_R5)
+# unicorn keeps translated code across host writes: swapping blob2 / a module (stock ↔ patched) must flush it,
+# or a check that runs 'stock' code after patched code silently runs the patched translation (2026-12-01)
+_mem_write = mu.mem_write
+def _flush_write(a, d):
+    _mem_write(a, d)
+    if len(d) >= 0x1000: mu.ctl_remove_cache(a, a + len(d))
+mu.mem_write = _flush_write
 mu.mem_map(0, 0x2000000); mu.mem_map(0x40000000, 0x4000000); mu.mem_map(0xf0000000, 0x10000000)
 mu.mem_write(0, loader)
 mu.mem_write(0x40000, img[0x8025c:0x8025c + 0xd7a0]); mu.mem_write(0xd0000, img[0xa025c:0xa025c + 0xd760])
@@ -112,7 +129,9 @@ if True:
 # ---- 3 language hook
 st['phase'] = 'lang'; bad = []
 NAMED = [s for s in SIMS_ON if s.name_id]                             # entries with repointed text IDs
-entries = F.lang(img)[0] if NAMED else []
+from types import SimpleNamespace
+entries = uitext.lang(SimpleNamespace(img=img), {**({F.NAME_ID: 'CLASSIC CHROME', F.ICON_ID: ''} if NAMED else {}),
+                                                **SLOT_TEXTS})[0] if NAMED or SLOT_TEXTS else []
 def text_of(blk, tid):
     d = W32(blk, uitext.base_of(blk) + 8 * tid + 4) - uitext.RAM; s = W32(blk, d)
     if not s: return ''
@@ -128,14 +147,16 @@ for k in range(35):
     if r[0] != 'ok' or r[1][0] != st['ret'] or not r[2]: bad.append((k, r[:3])); continue
     ch = sorted({i & ~3 for i in range(uitext.BLOCK) if got[i] != org[i]})
     b = uitext.base_of(org)
-    descs = sorted(W32(org, b + 8 * t + 4) - uitext.RAM for t in ((F.NAME_ID, F.ICON_ID) if NAMED else ()))
+    descs = sorted(W32(org, b + 8 * t + 4) - uitext.RAM for t in ((F.NAME_ID, F.ICON_ID) if NAMED else ()) + tuple(SLOT_TEXTS))
     if [c for c in ch if c < H.TAIL] != descs or any(c >= H.TAIL + H.TAIL_LEN for c in ch): bad.append((k, 'changed set')); continue
     if NAMED and text_of(got, F.NAME_ID) != 'CLASSIC CHROME' or NAMED and text_of(got, F.ICON_ID) != '': bad.append((k, 'texts')); continue
-    if any(text_of(got, t) != text_of(org, t) for t in (655, 813, 1204, 4018 % 1693)): bad.append((k, 'other text changed'))
+    if any(text_of(got, t) != n for t, n in SLOT_TEXTS.items()): bad.append((k, 'slot names')); continue
+    if any(text_of(got, t) != text_of(org, t) for t in (655, 813, 1204, 4018 % 1693, 989, 991, 997, 1005)
+           if t not in SLOT_TEXTS): bad.append((k, 'other text changed'))
     foreign = [e for e in entries if W32(org, e[0] - uitext.RAM) == e[1] and (e[0] - uitext.RAM) not in descs]
     if foreign: bad.append((k, 'foreign match', foreign))
 check('language hook: 35 blocks → ' + ('819 CLASSIC CHROME, 1215 U+F2B9, only 2 descriptors' if NAMED else 'no descriptor changed (no text IDs in the line-up)')
-      + ' + tail, r0/stack kept', not bad, str(bad[:3]))
+      + ''.join(f', {t} {n!r}' for t, n in SLOT_TEXTS.items()) + ' + tail, r0/stack kept', not bad, str(bad[:3]))
 st['blk'] = b'\xff' * uitext.BLOCK; st['ret'] = 0xffffffe2
 r = call(0x86334c, [1]); got = bytes(mu.mem_read(uitext.RAM, uitext.BLOCK))
 check('language hook: failed read → no descriptor written, error kept', r[0] == 'ok' and r[1][0] == 0xffffffe2 and got[:H.TAIL] == b'\xff' * H.TAIL)
@@ -154,6 +175,14 @@ looks_on = [s for s in SIMS_ON if not s.is_recipe]
 rowmap_words = sorted({(t + s.mode_fsim) & ~3 for t in M.ROW_MAPS for s in looks_on})
 mod41 = [M.NAME_MOVW, M.NAME_MOVT, M.ROW_CAP] + [f for _, fl in M.ICON_TABS.values() for f in fl] + rowmap_words \
     + ([M.DRAW_SITE] if any(not s.name_id for s in SIMS_ON) else []) + ([F.RC_CAP, F.RC_MOVW, F.RC_MOVT, F.RC_ICON_FIELD] if RC else [])
+mod41 += [RM.REC_B, RM.DRAW_SITE] if SLOT_TEXTS else []                 # RECIPES: record 20's labels, row draw
+if CC_MENU:                                                              # CC PATCH page (cc_menu.py)
+    from classic_chrome.features import cc_menu as CM
+    BW_ON = any(s.is_mono and s.mono.get('wheel') for s in SIMS_ON)       # CUSTOM B&W: two more page items
+    nrec = 3 if BW_ON else 1
+    lay = {(CM.LAYOUT + 0x60 * v + o) & ~3 for v in CM.VARIANTS for o in [-2] + list(range(74, 75 + 2 * nrec))}
+    mod41 += sorted(lay) + [a + d for a in CM.REC_REFS + CM.INFO_REFS for d in (0, 4)] \
+        + [CM.HDR_SITE, CM.STRIP_SITE, CM.SETUP_SITE, CM.DRAW_FN, CM.BOX_FN] + ([CM.VAL_SITE, CM.TXT_FN] if BW_ON else [])
 check(f'module hook: exactly the {len(mod41)} module words changed (WHITE BALANCE names 0x1483c48 untouched)',
       ch == sorted(mod41) and 0x1483c48 not in ch, str([hex(x) for x in ch]))
 dec = lambda w: ((w >> 4) & 0xf000) | (w & 0xfff)
@@ -190,6 +219,10 @@ got = bytes(mu.mem_read(F.B2_BASE, len(b2)))
 ch = sorted({(i & ~3) + F.B2_BASE for i in range(len(b2)) if got[i] != b2[i]})
 tab = L.find(struct.pack('<2I', F.FSIM2CM, F.CM_OLD))                 # the card's blob2 patch table (HOOK_B2)
 if tab < 0: tab = L.find(struct.pack('<2I', 0xf333c4, 0x13a02000))
+if tab < 0:                                    # no look part: the table starts with RAW CONVERSION's words, else
+    from classic_chrome.features import mono_filter as _MF, rawconv as _RC     # the mono look's (mono_filter.py)
+    tab = L.find(struct.pack('<2I', _RC.APPLY, _RC.APPLY_OLD))
+    if tab < 0: tab = L.find(struct.pack('<2I', _MF.FILTER_SITE, _MF.FILTER_OLD))
 ent = []
 while True:
     a, o, n, fl = struct.unpack('<4I', L[tab:tab + 16])
@@ -197,7 +230,7 @@ while True:
     ent.append((a, o, n, fl)); tab += 16
 own = F.FSIM2CM not in [a for a, *_ in ent]
 exp = sorted(a for a, o, n, fl in ent if not fl)                        # stock blob1 here: no curve 38 -> tone entries skipped
-check(f'blob2 hook: {"own look: 14 matrix words" if own else "only 0xf396b0[5] 1 → 7"}, nothing else',
+check(f'blob2 hook: {"the card table's unflagged words" if own else "only 0xf396b0[5] 1 → 7"}, nothing else',
       ch == exp and all(W32(got, a - F.B2_BASE) == n for a, o, n, fl in ent if not fl), str([hex(x) for x in ch]))
 check('blob2 hook: reaches 0x854e48 with lr = 0x972524 and r0-r5, sp kept',
       r[0] == 'ok' and r[1] == regs and r[2] and r[3] == F.SITE_B2 + 4, str(r[:1] + r[3:]))
@@ -206,9 +239,16 @@ want_cm = {s.mode_fsim: (s.colour_mode if own else 7) for s in SIMS_ON if not s.
 want_cm.update({12: 7, 1: 5, 3: 4})                                     # stock: PRO Neg. Hi, ASTIA, Velvia
 check(f'real blob2 FUN_00f38780: MODE_FSIM → colour mode {want_cm}', all(cm_of(f) == c for f, c in want_cm.items()),
       str({f: cm_of(f) for f in want_cm}))
+exif_tab = [struct.unpack_from('<H', got, EX.TABLE - F.B2_BASE + 2 * i)[0] for i in range(13)]
+want_tab = list(EX.STOCK)
+for s in EXIF_ON: want_tab[s.mode_fsim] = s.exif
+check('EXIF FilmMode table after the blob2 hook: ' + (', '.join(f'MODE_FSIM {s.mode_fsim} → {s.exif:#x}' for s in EXIF_ON)
+      or 'stock') + ', other entries stock', exif_tab == want_tab, str([hex(x) for x in exif_tab]))
 mu.mem_write(F.B2_BASE, b2); mu.mem_write(ent[0][0], struct.pack('<I', 0x12345678))
 call(F.SITE_B2, regs, stop=F.START_B2, lr=0xdead0000)
 check('blob2 hook: unexpected old value → unchanged', W32(bytes(mu.mem_read(ent[0][0], 4)), 0) == 0x12345678)
+mu.mem_write(F.B2_BASE, b2); call(F.SITE_B2, regs, stop=F.START_B2, lr=0xdead0000)   # patched blob2 back for the
+                                                                       # checks below (ent[0] may be a RAW site)
 
 # ---- 6 RAW CONVERSION menu (--rawconv)
 if RC:
@@ -267,8 +307,12 @@ if RC:
     r = call(F.SITE_INIT, [0x11, 0x22, 0x33, F.MOD44_INIT, 0x44, 0x55], stop=F.MOD44_INIT, lr=0xdead0000)
     g44 = bytes(mu.mem_read(F.M44_BASE, len(m44)))
     ch44 = sorted({(i & ~3) + F.M44_BASE for i in range(len(m44)) if g44[i] != m44[i]})
-    check('rawconv: module 0x44 hook: only the switch default branch changed, init reached with registers kept',
-          ch44 == [F.RC_M44] and r[0] == 'ok' and r[1] == [0x11, 0x22, 0x33, F.MOD44_INIT, 0x44, 0x55] and r[2] and r[3] == F.SITE_INIT + 4, str([hex(x) for x in ch44]))
+    from classic_chrome.features import mono_filter as MF
+    MONO_ON = any(s.is_mono for s in SIMS_ON)
+    check('rawconv: module 0x44 hook: only the switch default branch changed' + (' and MONOCHROME → MODE_FSIM 7' if MONO_ON else '')
+          + ', init reached with registers kept',
+          ch44 == sorted([F.RC_M44] + ([MF.RAW_MONO] if MONO_ON else []) + ([p[0] for p in EX.PARSERS] if EXIF_ON else []))
+          and r[0] == 'ok' and r[1] == [0x11, 0x22, 0x33, F.MOD44_INIT, 0x44, 0x55] and r[2] and r[3] == F.SITE_INIT + 4, str([hex(x) for x in ch44]))
     def m44_switch(code):
         mu.mem_write(0x9d4d28, bytes(0x40)); mu.mem_write(0x9d4d30, struct.pack('<I', code)); mu.mem_write(F.RC_M44_REQ, b'\xee' * 4)
         r = call(0x163289c, [0, 0, 0, 0, 0x9d4d28, 0], stop=F.RC_M44_CONT)
@@ -277,4 +321,32 @@ if RC:
     exp = [(s.rawconv_code, s.mode_fsim) for s in SIMS_ON] + [(3, 1), (5, 3), (6, 11), (7, 12), (0, 0), (unknown, 0)]
     check(f'rawconv: real module 0x44 switch: new codes → their MODE_FSIM (recipes: the base\'s); stock codes; {unknown} → 0',
           [m44_switch(c) for c, _ in exp] == [('ok', v) for _, v in exp], str([(c, m44_switch(c)) for c, _ in exp]))
+    def m44_color(code):                         # the COLOR switch after it (block +0x1c): mono / sepia codes
+        mu.mem_write(0x9d4d28, bytes(0x40)); mu.mem_write(0x9d4d44, struct.pack('<I', code)); mu.mem_write(F.RC_M44_REQ, b'\xee' * 4)
+        r = call(F.RC_M44_CONT, [0, 0, 0, 0, 0x9d4d28, 0], stop=0x1632a4c)
+        return r[0], W32(bytes(mu.mem_read(F.RC_M44_REQ, 4)), 0)
+    exp = [(6, 7 if MONO_ON else 4), (7, 8), (8, 9), (9, 10), (10, 5)]
+    check(f'rawconv: real module 0x44 COLOR switch: MONOCHROME → MODE_FSIM {exp[0][1]}, +R/+Ye/+G → 8/9/10, SEPIA → 5',
+          [m44_color(c) for c, _ in exp] == [('ok', v) for _, v in exp], str([(c, m44_color(c)) for c, _ in exp]))
+    # EXIF FilmMode → film code: the two real parsers (FUN_01602a44 entered at its FilmMode read 0x1602b8c, r5 = the
+    # picture's info, r4 = out; FUN_01602d98 at 0x1602f88, r4 = info, r5 = out). Saturation 0x300 (B&W) rides along:
+    # the first parser reads it after an unknown FilmMode (COLOR code 6 at out +0x98)
+    def parse(k, filmmode, sat=0x300):
+        src, out = 0x1e10000, 0x1e20000
+        mu.mem_write(src, bytes(0x600)); mu.mem_write(out, b'\xee' * 0x100)
+        off = (0x224, 0x4f0)[k]; mu.mem_write(src + off, struct.pack('<H', filmmode))
+        if k == 0: mu.mem_write(src + 0x220, struct.pack('<H', sat))
+        regs = [0, 0, 0, 0, out, src] if k == 0 else [0, 0, 0, 0, src, out]
+        r = call((0x1602b8c, 0x1602f88)[k], regs, stop=(0x1602cf8, 0x1603038)[k])
+        o = bytes(mu.mem_read(out, 0x100))
+        return r[0], struct.unpack_from('<i', o, 0xc8)[0], struct.unpack_from('<i', o, 0x98)[0] if k == 0 else None
+    for k in (0, 1):
+        new = [(s.exif, s.rawconv_code) for s in EXIF_ON]
+        stock = [(0x000, 0), (0x120, 3), (0x200, 5), (0x500, 6), (0x501, 7), (0x100, 1), (0x130, 4), (0x777, -1), (0xffff, -1)]
+        got_codes = [(fm, parse(k, fm)[:2]) for fm, _ in new + stock]
+        check(f'EXIF: real module 0x44 FilmMode parser {k + 1} ({("FUN_01602a44", "FUN_01602d98")[k]}): '
+              + (', '.join(f'{fm:#x} → {c}' for fm, c in new) or 'no new codes') + '; stock codes kept, unknown → -1',
+              got_codes == [(fm, ('ok', c)) for fm, c in new + stock], str(got_codes))
+    check('EXIF: parser 1 after an unknown FilmMode still reads Saturation: B&W 0x300 → COLOR 6, +R 0x301 → 7, sepia 0x310 → 10',
+          [parse(0, 0xffff, sat)[2] for sat in (0x300, 0x301, 0x310)] == [6, 7, 10])
 print('\nRESULT:', 'ALL OK' if ok else 'FAILED'); sys.exit(0 if ok else 1)

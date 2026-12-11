@@ -25,15 +25,24 @@ def run(official, card_dir, opts=(), flash=DEFAULT_FLASH, work=os.path.join(RE, 
     digest = hashlib.sha256(open(boot, 'rb').read()).hexdigest()
     py = sys.executable
     o = list(opts)
-    from classic_chrome.convert import lineup_keys
+    from classic_chrome.convert import lineup_keys, card_keys
     keys, peaking = lineup_keys(o)
     sims = ','.join(keys)
     look = o[o.index('--look') + 1] if '--look' in o else 'own'
-    steps = [('emu_chain', [official, boot, work]), ('emu_card', [official, boot, work, flash, sims] + (['--no-rawconv'] if '--no-rawconv' in o else []))]
+    steps = [('emu_chain', [official, boot, work]), ('emu_card', [official, boot, work, flash, sims] + (['--no-rawconv'] if '--no-rawconv' in o else [])
+                                + (['--recipes', ','.join(card_keys(o)[2])] if card_keys(o)[2] else [])
+                                + (['--cc-menu'] if '--cc-menu' in o or '--cc-patch' in o else [])
+                                + (['--no-exif'] if '--no-exif' in o else []))]
     if look == 'own' and 'classic_chrome' in keys:
-        steps.append(('emu_look', [official, boot, work, flash] + (['--peaking'] if peaking else [])))
-    if len(keys) > 1 or peaking:
-        steps.append(('emu_extras', [official, boot, work, flash, sims] + (['--peaking'] if peaking else [])))
+        from classic_chrome.config.film_sims import SIMS
+        mono = [k for k in keys if k in SIMS and SIMS[k].is_mono]
+        steps.append(('emu_look', [official, boot, work, flash] + (['--peaking'] if peaking else [])
+                      + (['--mono', mono[0]] if mono else [])))
+    slots = card_keys(o)[2]
+    if len(keys) > 1 or peaking or slots:
+        steps.append(('emu_extras', [official, boot, work, flash, sims] + (['--peaking'] if peaking else [])
+                      + (['--recipes', ','.join(slots)] if slots else [])
+                      + (['--cc-menu'] if '--cc-menu' in o or '--cc-patch' in o else [])))
     ok = True
     for name, args in steps:
         r = subprocess.run([py, os.path.join(HERE, 'validate', name + '.py')] + args, capture_output=True, text=True)

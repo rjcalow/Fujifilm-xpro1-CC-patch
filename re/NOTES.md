@@ -323,6 +323,7 @@ Key facts it confirms or adds for the X-Pro1 (`xpro1-382` = firmware 3.82, inter
   Mode Setup Screen"): DC coupler CP-W126 + USB cable, "switch camera power ON while pressing the shutter button and up
   key", LED lights green. That is the ROM boot mode, the strongest candidate for SD boot (cf. X-S1 = shutter + Fn1).
 * fujimod repo declares no licence: don't vendor its loader binary into this repo; local use only, or write our own.
+  **Update 2026-11-19:** the repo is now GPL-2.0 (HEAD fb46753). Its README still says the firmware mod itself (the film sims) is not yet open source; the web patcher applies a compiled patch program to the stock DAT. Its boot-ROM catalog has only the EXR II ROM 4ecedfbf… (mount 0x80001aa0, open 0x80001cc4, read 0x80001d88, fs pointer 0xfff00000 = 0 at entry); none for our 7dc7e332…. `catalog/bodies/xpro1/` holds only controls.
 
 ## Session 2026-11-06: search for boot-ROM service-mode references in the update file
 Disassembled all code (loader @0 from file 0x4025c, stubs @0x40000/@0xd0000, blob1, blob2; capstone, linear).
@@ -1215,3 +1216,76 @@ X-Pro1 blob1 now decompiled too: `decompiled/xpro1_blob1_0x774000.c.gz` (Ghidra 
 * Row states: `FUN_00f0f2c8(setting, value, 0/1/2 = normal/greyed/hidden)`; `FUN_00f1ff44` picks the rule function
   by node group. Option labels are indexed by list position (film-sim name table = list order).
 * 12 settings have table rows no list offers (BACKGROUND COLOR row 6, FRAMING GUIDELINE row 2, Fn row 4, …).
+
+## Session 2026-11-20: recipes menu → CC PATCH, the card's own top-level menu (FINDINGS §15, §16; MENUS.md §10, §11)
+* Reggie's Portra left the FILM SIMULATION menu. Recipes now set the camera's own settings: the custom-setting load
+  `FUN_00f13e68` runs on a virtual slot 0x52430000 + k answered by a getter hook (0x78fb50); WB SHIFT is per WB mode
+  (AUTO = settings 0x50 / 0x51). RESET = the getter's defaults. Steps: C7 slot (v1 empty in the editor, v2 getter
+  answers), a RECIPES item in place of SELECT CUSTOM SETTING, CUSTOM/RECIPES combined list, then CC PATCH.
+* Menu internals found: "value chosen" = blob2 `FUN_00f22e00(setting, row)`; page = row / 7 in the tab node
+  (`FUN_00f1c4c4` → 0x9d121c → UI mailbox 0x12a5884 → module 0x128b058); page count = layout byte (layout − 2);
+  tab strip `FUN_01472a1c`; active tab = context 0x9cf4b0 with the main root's row rule `FUN_00f0f3f0`; header
+  `FUN_014746b8`. The 7-tab viewer `FUN_00ee58d4` / `FUN_0143152c` is the SYSHALT / DETAILDISP debug screen.
+* CC PATCH = a 6th SHOOTING page with its own strip icon and title; records / info / lists rebuilt at module init in
+  the free gap after module 0x41 (HOOK_INIT can now call routines). Three camera rounds fixed the strip (9 icons at
+  42 px), the icon (Classic Chrome glyph, photo-calibrated), the pop-up (record index 0x50, info start row 7, text
+  centring). Working on the camera, ffboot d87101f4… (`convert.py --cc-patch`).
+* Failure logged: a live USB menu probe is impossible (UI locked in USB mode) — FAILURES P8.
+
+
+## Session 2026-12-01: MONO+Or FILTER, a monochrome film simulation with its own filter (FINDINGS §13, §17)
+* User request: B&W + orange that makes green leaves pop white. A real orange filter darkens green, so the filter is a
+  free mix: grey = 0.35 R + 1.00 G − 0.35 B (dark skies, leaves about +0.5 EV, grain about 1.7× MONO's in the model).
+* Mechanism (static): filter code at tuning context +0xd0 from `FUN_00f38818` (MODE_FSIM 8–10 → 2 / 1 / 3); only the
+  3x3 selection `FUN_00f32fcc` uses it (filter matrix presets 11–16, multiplied F × C by 0x974470); the 2x2 matrices of
+  MONO and every filter are preset 11, all zero. New: filter code 4 for MODE_FSIM 4, its own matrix in preset 19
+  (rank 1), selector byte 0xe40d; RAW CONVERSION's MONOCHROME moved from MODE_FSIM 4 to 7 (module 0x44 0x163298c).
+  Every MODE_FSIM test in the firmware groups 4 with 7.
+* Found on the way: Kodachrome II had the +R filter's icon (icon tables are in menu order, `icon_row` was used as the
+  index); POOL_FSIM could hand 4 to a colour look; the card filler was full (now to 0xd000); unicorn reused stale
+  translations after host writes, so some "stock vs patched" emulator comparisons ran patched code twice (flush added;
+  emu_look and emu_card fixed where they had relied on it).
+
+## Session 2026-12-04: CUSTOM B&W with a B&W filter wheel on the CC PATCH page (FINDINGS §18)
+* Two settings of the card's own (0x193 B&W FILTER, 0x192 FILTER LEVEL) as ordinary pop-up items: the stock menu
+  code picks and places the cursor through their conversion tables; stubs on the stock setter (0x793814) and getter
+  store them in free bank bits (0x9caf36 b3..0, 0x9caf38 b6..5). The picture stub copies the chosen weights into
+  preset 19 before every use. Value display: FUN_0146ef68 (per record) and the record's word 3 flag.
+* A page shows the selected row's name + value (value at x 500 on stock) and the other rows' icon graphic + value
+  (x 160); a record's word 2 is that icon.
+
+## Session 2026-12-11: does an SD boot survive switch-off / auto power off? (static)
+* User test (DSCF2833 / 2862 / 2881, EXIF Ver3.89, all tagged PROVIA: the 11th entry has no EXIF film code yet): after
+  AUTO POWER OFF the camera comes back on the flash firmware, so the card has to be booted again.
+* Three ways down in the firmware:
+  * **A, in-place standby** blob2 0x10ae1bc: entered when seven subsystems have each set a bit in [0x128af68]
+    (handlers 0x10aa4e4…0x10aa664, action table 0x10ac6a0); copies 0x10adf64 to SRAM 0xfff00800, DRAM self-refresh,
+    `wfi` with an optional wake timer, restores and **returns**, then sets the warm flag 0x400a00fc = 1/2. A low battery
+    (ADC ch 5 < param 0x3d1) turns it into C. **RAM patches would survive A.**
+  * **B, sleep with a reboot on wake** blob2 0x10adbe0 (action 0x10ab3f4, args [0x128a738] mode / [0x128a73c] time) →
+    blob1 0x7a1180 (wake timer, clocks) → `svc #3` → section 0's SVC handler `bx 0x50` → loader 0x54 `b .`. Nothing
+    returns, so the wake is a reset → flash boot: DRAM kept (E26) but blob1 reloaded (FINDINGS §4 l.109). **Patches lost.**
+  * **C, hard off** blob2 0x10adc1c (action 0x10ab414) → 0x7a65fc (power hold 0). DRAM lost.
+* QUICK START MODE (0x23) has one reader: blob1 0x782204, which picks a byte from 0x9d4d5c+0x95..0x98 by QUICK START
+  row × POWER SAVE row (0x22), × 5.6. Live values (dump usb_baseline, 2026-11-11): 21, 255, 0, 107 → QS=1/PS=1: 117,
+  QS=1/PS=0: 0, QS=0/PS=1: 1428, QS=0/PS=0: 599. On the switch-off event (13, blob2 0xf0e35c / blob1 0x782548) the
+  UI power state [0x9cf4bc] becomes **0xa** if that value ≠ 0, else **0xb**; 0xa/0xb/0xc are final (only event 15
+  leaves them) and are posted to the power task with the 16-byte state block 0x9cf4a0. Which stored row is ON, and
+  whether 0xa leads to A, was not settled statically.
+* Decisive test (EXIF only): QUICK START ON, SD boot, switch OFF, ON, shoot → Software Ver3.89 = survived. Repeat with
+  auto power off + shutter half-press. If A is never used for switch-off, a RAM patch could route the switch-off
+  action to 0x10ae1bc instead of B (inside the running firmware, so F20 does not apply).
+
+## Session 2026-12-11 (2): EXIF FilmMode on the card (FINDINGS §12.3 c), `features/exif.py`
+* User: CC pictures said PROVIA in EXIF (DSCF2833/2862/2881); wanted Classic Chrome and the others labelled.
+* `FilmSim.exif`: CLASSIC CHROME 0x600 (Fujifilm's), SUPERIA 400 0xf00 (unofficial, user's choice over Classic
+  Negative 0x800). Recipes follow their base (KODACHROME II = Pro Neg. Std); CUSTOM B&W keeps 0xffff (no FilmMode,
+  Saturation B&W), so its RAW CONVERSION opens on MONOCHROME.
+* Card: blob2 table 0x1097f6e entries (2 words via HOOK_B2) + module 0x44 parser fallbacks 0x1602c34 / 0x1603030 →
+  `b` stubs (code → RAW CONVERSION film code, else stock `mvn r3,#0` and continue). Only FilmMode readers in the
+  firmware: those two (every `movw #0x501` across blob1/blob2/0x41/0x44). Part is added last → filler layout of the
+  other parts unchanged; `--no-exif` reproduces all eight earlier known-good builds byte for byte.
+* emu_card: table after the real blob2 hook; both real parsers (new codes → 8 / 9, stock codes, unknown → -1,
+  Saturation fallback B&W / +R / sepia). Negative test: the --no-exif card fails these checks. All eight regression
+  cards ALL OK (new hashes in validate/regression.py). User card: `build/sdchain_ccpatch_bw_exif_green` ffboot
+  99b5b2d4… (ffsys 7661dadc…). Camera test pending (TODO).

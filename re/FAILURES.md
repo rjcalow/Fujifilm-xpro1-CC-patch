@@ -66,6 +66,7 @@ These cost more camera rounds than any technical problem.
 | P5 | **Used the camera when the firmware had the answer** | Boot order, blob1 background unpacking and the EXIF text source were all readable from the code | Static analysis first; the camera only answers questions the code cannot |
 | P6 | **Operational slips** | Powered off the card reader; kept tools and the Python venv in scratch folders that got wiped (twice) | Unmount only; tools in the repo (`re/tools`, `re/sdchain`), venv `~/.venvs/xpro1-re`, extracted files `re/work/` (`sh re/tools/setup_work.sh`) |
 | P7 | **Kept probing a black box** | Five LED rounds on section 0, while the actual unknowns all sit in the 16 KiB boot ROM, which we can't read | Get the boot ROM (dump or facts) before any more SD-boot hand-over experiments |
+| P8 | **Planned a live probe the camera cannot do** (2026-11-20) | Started a USB RAM recorder and asked the user to step through the MENU while connected; the UI is locked in USB mode (E27), the recording saw nothing and the camera dropped off USB | Menus and other UI are mapped statically; USB reads only see state that persists after unplugging, using the camera and replugging |
 
 ## Working rules (from the failures above)
 

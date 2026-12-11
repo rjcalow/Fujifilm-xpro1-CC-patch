@@ -9,6 +9,20 @@ Details: `NOTES.md` (sessions 2026-11-06 to 2026-11-09) and `classic_chrome/CLAS
 Environment: `sh re/tools/setup_work.sh` (venv `~/.venvs/xpro1-re`, extracted firmware in `re/work/`).
 
 ## NOW
+- [ ] (2026-12-11) **EXIF labels camera test** (card `build/sdchain_ccpatch_bw_exif_green/`, ffboot 99b5b2d4…,
+      FINDINGS §12.3 c): one shot each in CLASSIC CHROME and SUPERIA 400 → exiftool FilmMode "Classic Chrome" /
+      "Unknown (0xf00)"; KODACHROME II "Pro Neg. Std"; CUSTOM B&W Saturation "None (B&W)". Then RAW CONVERSION on each
+      RAF: opens on CLASSIC CHROME / SUPERIA 400 (Kodachrome: PRO Neg. Std, B&W: MONOCHROME). Also look at the playback
+      info screen (DISP) of a Classic Chrome picture. Older pictures keep 0x000 and still open on PROVIA.
+- [ ] (2026-12-11) **Does the SD boot survive switch-off?** (NOTES 2026-12-11) SET-UP > QUICK START MODE ON, SD boot,
+      shoot (Ver3.89), switch OFF, wait 10 s, ON, shoot: EXIF Software Ver3.89 = kept. Then let AUTO POWER OFF fire,
+      half-press, shoot, read EXIF. If neither keeps it: RAM-patch the switch-off action to the in-place standby.
+- [ ] (2026-12-04) **CUSTOM B&W + filter wheel camera test** (card `build/sdchain_ccpatch_bw_green/`, FINDINGS §18):
+      CC PATCH items B&W FILTER / FILTER LEVEL, value kept after power-off, OFF = MONO, RED / YLW-GREEN STRONG on a
+      tree-and-sky scene, live view, RAW CONVERSION.
+- [x] (2026-12-01) MONO+Or FILTER (card `build/sdchain_ccpatch_orange_green/`, FINDINGS §17): booted, one neutral B&W
+      picture (DSCF2805, EXIF Ver3.89, Saturation B&W); replaced by CUSTOM B&W before a full test. Still to see on
+      any Kodachrome card: its icon is now PRO Neg. Std's (was the +R filter's).
 - [x] (2026-11-12) **v3 runs from the SD card**: card `build/sdchain_cc_green/` (ffboot 8436762b…). DSCF2763 (CC slot,
       DSCF2730.RAF) fits the v3 2x2 (`ccfit.py`, Δab 0.54; v2 2.27). The first card (18ec6554…) missed the start-up
       tuning load (DSCF2759 = v2). 2x2 axis order [Cr, Cb] confirmed by the same data.
@@ -82,7 +96,7 @@ Versions/rollback rules (no official downgrade or re-install; label 3.83+; rollb
 - [ ] How C_JIG (factory adjustment mode) is entered, to tell it apart from the ROM mode for certain.
 - [ ] Meaning of X-Pro1 `+200` / X-E2 `+0x10c` (colour space?). Replace the approximate alt 3×3, and port the alt-path 2×2
       (table 0xf2dea8, Neg Hi still preset 10 = stock) if it is the Adobe RGB path.
-- [ ] Our own EXR SD loader (fujimod's has no licence, so it cannot ship in `public/`).
+- [ ] Our own EXR SD loader (fujimod's repo is GPL-2.0 since at least 2026-11-19; using its loader would make that part GPL-2.0. It hangs on the X-Pro1 anyway, FAILURES F4).
 
 ## Update-mode experiments (safe: always cancel at the confirmation screen)
 - [x] Update mode = hold DISP/BACK + power ON (confirmed on camera).
@@ -156,10 +170,22 @@ installed system-wide (use a venv).
       byte 0x9caf5b has no free bit). A third level needs a wider field (getter/setter code) or the two levels
       retuned instead. MENUS.md §8 #1.
 
+## CC PATCH menu (working on the camera 2026-11-20: `convert.py --cc-patch`, FINDINGS §16)
+- [x] 6th tab-strip entry after SHOOTING page 5 with its own icon and title; RECIPES (RESET, REGGIE'S) on it.
+- [ ] EXIF of a picture after REGGIE'S and after RESET (FilmMode, Saturation, Sharpness, NR, WB fine-tune).
+- [ ] More items on the CC PATCH page (6 free slots; each = a node in the copied SHOOTING list + a record after 0x50
+      + layout page 6 slot): e.g. UI accent colour (green / red / …), focus-peaking level, more recipes
+      (Kodachrome II could move here from the FILM SIMULATION menu). Stored options need a free settings-bank field
+      + getter/setter hook (MENUS.md §4) and code that applies them.
+- [ ] Filler is nearly full (0xbfd4 of 0xc000): move further data / code into the gap after module 0x41
+      (built at module init) before adding items.
+- [ ] Optional: a selected look for the CC icon (it only changes text colour), the page title's icon glyph.
+
 ## Menus (mapped 2026-11-18, static: `MENUS.md`, `MENU_MAP.md`, `tools/menumap.py`)
 - [x] Whole menu tree, settings, storage fields, module-0x41 layouts, hidden items, defined-but-unlisted rows.
 - [ ] Camera confirmation of the storage map (USB PEEK, no visible change): read 0x9caf5b with PEAK LOW, then HIGH
       (bit 7 should flip).
 - [ ] Cheapest live menu test: BACKGROUND COLOR row 6 (MENUS.md §8 #4). Visible: one extra row in that list.
-- [ ] Open (MENUS.md §9): code that fixes a menu's page count; where the Q menu is drawn; names of the pop-ups
+- [x] Page count: layout data (layout − 2), MENUS.md §11.
+- [ ] Open (MENUS.md §9): where the Q menu is drawn; names of the pop-ups
       without a parent (settings 0x136, 0x139, 0x13a, 0x149–0x14b, 0x12b, 0x161/0x162); setter 0x793814 vs getter.

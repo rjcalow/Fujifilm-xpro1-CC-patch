@@ -31,10 +31,15 @@ def base_of(blk):
     raise ValueError('no text table')
 
 SLOT = 0x20
+# texts in use that may be renamed: the shooting menu's SELECT CUSTOM SETTING title (990: its own descriptor in every
+# language, used only by that item's record) → RECIPES (recipes_menu.py); an in-use descriptor's second half-word may
+# differ from 'd' (loose guard, hooks.py)
+IN_USE_OK = {990}
 
 
 def lang(fw, texts):
-    """(entries, tail template) for cchook.install(lang=...). texts: {text ID: string}, in slot order."""
+    """(entries, tail template[, True]) for cchook.install(lang=...). texts: {text ID: string}, in slot order.
+    The third element asks for the loose descriptor guard (hooks.py), when a text in IN_USE_OK is renamed."""
     assert len(texts) <= 3, 'at most three repointed texts with the current tail (see module docstring)'
     t = bytearray(cchook.TAIL_LEN)
     t[0:8] = b'UINM' + struct.pack('<I', len(texts)); t[8:0x20] = b'\xff' * 0x18
@@ -53,7 +58,8 @@ def lang(fw, texts):
             d = struct.unpack_from('<I', blk, base + 8 * tid + 4)[0]
             users = [i for i in range(N) if struct.unpack_from('<I', blk, base + 8 * i + 4)[0] == d]
             # the ID must be the only user of its descriptor, and that descriptor an unused placeholder ('d' 'd')
-            assert users == [tid] and blk[d - RAM + 4:d - RAM + 8] == b'd\0d\0', \
+            assert users == [tid] and (blk[d - RAM + 4:d - RAM + 8] == b'd\0d\0' or
+                                       tid in IN_USE_OK and blk[d - RAM + 6:d - RAM + 8] == b'd\0'), \
                 f'language {k}: text ID {tid} is shared or in use'
             out.append((d, struct.unpack_from('<I', blk, d - RAM)[0], RAM + cchook.TAIL + off))
-    return out, bytes(t)
+    return (out, bytes(t)) + ((True,) if any(tid in IN_USE_OK for tid in texts) else ())
